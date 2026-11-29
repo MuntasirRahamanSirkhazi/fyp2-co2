@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CO₂ Forecast Lab</title>
+  <meta name="description" content="Compare six machine-learning models for country-level CO2 emissions forecasting.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="CO2 Forecast Lab home">
+      <span class="brand-mark">C</span>
+      <span>CO₂ Forecast Lab</span>
+    </a>
+    <div class="topbar-meta"><span class="status-dot"></span><span id="coverageLabel">Loading model coverage…</span></div>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div class="eyebrow">Model comparison workspace</div>
+      <h1>Read the next decade<br><span>in emissions.</span></h1>
+      <p class="hero-copy">Explore how six forecasting approaches project country-level CO₂ emissions from the same aligned historical panel.</p>
+      <div class="hero-note"><span class="note-icon">i</span><span>Historical values are shown through 2023. Forecast drivers after 2023 are extended from recent country trends.</span></div>
+    </section>
+
+    <section class="control-panel panel">
+      <div class="control-heading">
+        <div>
+          <div class="section-kicker">01 / Choose your view</div>
+          <h2>Set the forecast lens</h2>
+        </div>
+        <div class="control-summary"><span id="selectedCountrySummary">—</span><span class="summary-separator">·</span><span id="selectedYearSummary">Forecast to —</span></div>
+      </div>
+      <div class="controls-grid">
+        <div class="control control-country">
+          <div class="control-label-row"><label for="countryRange">Country</label><output id="countryOutput">Loading…</output></div>
+          <input id="countryRange" type="range" min="0" max="1" value="0" step="1" aria-label="Select country">
+          <div class="range-hints"><span id="countryFirst">—</span><span id="countryLast">—</span></div>
+          <select id="countrySelect" class="country-select" aria-label="Search country"></select>
+        </div>
+        <div class="control">
+          <div class="control-label-row"><label for="yearRange">Forecast horizon</label><output id="yearOutput">—</output></div>
+          <input id="yearRange" type="range" min="2024" max="2035" value="2035" step="1" aria-label="Select forecast horizon">
+          <div class="range-hints"><span>2024</span><span>2035</span></div>
+          <div class="horizon-caption">Drag to include more future years in the chart.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Forecast summary">
+      <article class="kpi-card accent-card"><div class="kpi-label">Selected country</div><div class="kpi-value" id="kpiCountry">—</div><div class="kpi-detail" id="kpiCode">—</div></article>
+      <article class="kpi-card"><div class="kpi-label">Best holdout model</div><div class="kpi-value model-value" id="kpiBest">—</div><div class="kpi-detail">Lowest combined test score</div></article>
+      <article class="kpi-card"><div class="kpi-label">Latest actual</div><div class="kpi-value" id="kpiLatest">—</div><div class="kpi-detail" id="kpiLatestDetail">—</div></article>
+    </section>
+
+    <section class="panel chart-panel">
+      <div class="panel-heading chart-heading">
+        <div><div class="section-kicker">02 / Emissions trajectory</div><h2 id="chartTitle">Country forecast</h2></div>
+        <div class="chart-unit">million tonnes CO₂</div>
+      </div>
+      <div class="legend" id="legend"></div>
+      <div class="chart-wrap"><svg id="forecastChart" viewBox="0 0 1080 470" role="img" aria-labelledby="chartTitle chartDescription"></svg><p id="chartDescription" class="sr-only">Actual CO2 emissions and six model forecasts.</p><div id="chartTooltip" class="chart-tooltip" hidden></div></div>
+      <div class="chart-footnote"><span class="actual-key"></span>Actual emissions 2013–2023 <span class="forecast-key"></span>Model forecasts 2024–2035 (dashed)</div>
+    </section>
+
+    <section class="lower-grid">
+      <section class="panel metrics-panel">
+        <div class="panel-heading"><div><div class="section-kicker">03 / Performance check</div><h2>Which model wins?</h2></div><span class="holdout-badge">Holdout · 2022–2023</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Model</th><th>MAE</th><th>MSE</th><th>RMSE</th><th>MAPE</th><th>R²</th></tr></thead><tbody id="metricsBody"></tbody></table></div>
+        <p class="table-note">Lower MAE, MSE, RMSE and MAPE are better. Higher R² is better. Figures are the reported Chapter 5 results (Table 5.1).</p>
+      </section>
+      <aside class="panel insight-panel">
+        <div class="section-kicker">04 / Readout</div>
+        <h2 id="insightTitle">Linear Regression leads</h2>
+        <p id="insightCopy">—</p>
+        <div class="insight-rule"></div>
+        <dl class="method-list">
+          <div><dt>Training window</dt><dd>2013–2021</dd></div>
+          <div><dt>Test window</dt><dd>2022–2023</dd></div>
+          <div><dt>Forecast drivers</dt><dd>GDP, population, energy sectors</dd></div>
+          <div><dt>Future years</dt><dd>Recent linear trend extension</dd></div>
+        </dl>
+      </aside>
+    </section>
+
+    <section class="source-strip">
+      <div><div class="section-kicker">Data preparation</div><p id="dataNote">—</p></div>
+      <div class="source-badges"><span>OWID CO₂</span><span>Transport</span><span>Aviation</span><span>Sector</span></div>
+    </section>
+  </main>
+  <footer><span>CO₂ Forecast Lab</span><span>Built for model transparency · client-side dashboard</span></footer>
+  <script src="/app.js"></script>
+</body>
+</html>
