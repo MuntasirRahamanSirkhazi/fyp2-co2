@@ -50,7 +50,7 @@
 
     <section class="kpi-grid" aria-label="Forecast summary">
       <article class="kpi-card accent-card"><div class="kpi-label">Selected country</div><div class="kpi-value" id="kpiCountry">—</div><div class="kpi-detail" id="kpiCode">—</div></article>
-      <article class="kpi-card"><div class="kpi-label">Best holdout model</div><div class="kpi-value model-value" id="kpiBest">—</div><div class="kpi-detail">Lowest combined test score</div></article>
+      <article class="kpi-card"><div class="kpi-label">Primary holdout model</div><div class="kpi-value model-value" id="kpiBest">—</div><div class="kpi-detail">Target-unit selection</div></article>
       <article class="kpi-card"><div class="kpi-label">Latest actual</div><div class="kpi-value" id="kpiLatest">—</div><div class="kpi-detail" id="kpiLatestDetail">—</div></article>
     </section>
 
@@ -60,15 +60,16 @@
         <div class="chart-unit">million tonnes CO₂</div>
       </div>
       <div class="legend" id="legend"></div>
-      <div class="chart-wrap"><svg id="forecastChart" viewBox="0 0 1080 470" role="img" aria-labelledby="chartTitle chartDescription"></svg><p id="chartDescription" class="sr-only">Actual CO2 emissions and six model forecasts.</p><div id="chartTooltip" class="chart-tooltip" hidden></div></div>
-      <div class="chart-footnote"><span class="actual-key"></span>Actual emissions 2013–2023 <span class="forecast-key"></span>Model forecasts 2024–2035 (dashed)</div>
+      <div class="chart-wrap"><svg id="forecastChart" viewBox="0 0 1080 470" role="img" aria-labelledby="chartTitle chartDescription"></svg><p id="chartDescription" class="sr-only">Actual CO2 emissions, holdout backtest predictions, and six future model forecasts.</p><div id="chartTooltip" class="chart-tooltip" hidden></div></div>
+      <div class="chart-footnote"><span class="actual-key"></span>Actual emissions 2013–2023 <span class="holdout-key"></span>Backtest predictions 2022–2023 (dots) <span class="forecast-key"></span>Model forecasts 2024–2035 (dashed)</div>
     </section>
 
     <section class="lower-grid">
       <section class="panel metrics-panel">
         <div class="panel-heading"><div><div class="section-kicker">03 / Performance check</div><h2>Which model wins?</h2></div><span class="holdout-badge">Holdout · 2022–2023</span></div>
-        <div class="table-wrap"><table><thead><tr><th>Model</th><th>MAE</th><th>MSE</th><th>RMSE</th><th>MAPE</th><th>R²</th></tr></thead><tbody id="metricsBody"></tbody></table></div>
-        <p class="table-note">Lower MAE, MSE, RMSE and MAPE are better. Higher R² is better. Figures are the reported Chapter 5 results (Table 5.1).</p>
+        <div class="table-wrap"><table><thead><tr><th>Model</th><th>MAE</th><th>MSE</th><th>RMSE</th><th>MAPE</th><th>R²</th><th>N</th></tr></thead><tbody id="metricsBody"></tbody></table></div>
+        <p class="table-note">Lower MAE, MSE, RMSE and MAPE are better. Higher R² is better. Metrics are computed from the supplied CSVs; N is the evaluated holdout count.</p>
+        <p class="table-note" id="metricSummary">Metric leaders are calculated from the holdout.</p>
       </section>
       <aside class="panel insight-panel">
         <div class="section-kicker">04 / Readout</div>

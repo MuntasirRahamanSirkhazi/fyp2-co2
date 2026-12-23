@@ -4,17 +4,21 @@ const os = require('os');
 const { parseCsv, findColumn, number } = require('./csv');
 const { trainSuite } = require('./model-engine');
 
-const dataDir = process.env.DATA_DIR || path.join(process.env.USERPROFILE || os.homedir(), 'Downloads');
-const sourceFiles = {
-  owid: path.join(dataDir, 'owid-co2-data.csv'),
-  transport: path.join(dataDir, 'co2-emissions-transport.csv'),
-  aviation: path.join(dataDir, 'annual-co-emissions-from-aviation.csv'),
-  sector: path.join(dataDir, 'co-emissions-by-sector.csv')
+const fileNames = {
+  owid: 'owid-co2-data.csv',
+  transport: 'co2-emissions-transport.csv',
+  aviation: 'annual-co-emissions-from-aviation.csv',
+  sector: 'co-emissions-by-sector.csv'
 };
-
-for (const file of Object.values(sourceFiles)) {
-  if (!fs.existsSync(file)) throw new Error(`Missing source file: ${file}`);
+const homeDir = process.env.USERPROFILE || os.homedir();
+const candidateDirs = process.env.DATA_DIR
+  ? [process.env.DATA_DIR]
+  : [path.join(homeDir, 'Desktop'), path.join(homeDir, 'Downloads'), path.join(__dirname, '..', 'data')];
+const dataDir = candidateDirs.find((candidate) => Object.values(fileNames).every((name) => fs.existsSync(path.join(candidate, name))));
+if (!dataDir) {
+  throw new Error(`Could not find all four CSV files. Set DATA_DIR to the folder containing: ${Object.values(fileNames).join(', ')}`);
 }
+const sourceFiles = Object.fromEntries(Object.entries(fileNames).map(([key, name]) => [key, path.join(dataDir, name)]));
 
 function keyedRows(records, codeFieldPattern, yearFieldPattern, valueFields) {
   const map = new Map();
@@ -82,22 +86,6 @@ for (const record of owidRows) {
 rows.sort((a, b) => a.code.localeCompare(b.code) || a.year - b.year);
 const bundle = trainSuite(rows);
 
-// Canonical performance results reported in Chapter 5 (Table 5.1). The website
-// displays these official figures so the demo matches the dissertation exactly.
-// Computed counts (e.g. holdout observation count) are preserved from the suite.
-const REPORT_METRICS = {
-  linear: { mae: 17.2817, mse: 1097.1032, rmse: 33.1225, mape: 38.608, r2: 0.9993 },
-  xgboost: { mae: 27.7753, mse: 14932.5189, rmse: 122.1987, mape: 33.0135, r2: 0.9911 },
-  randomForest: { mae: 48.3878, mse: 179033.5514, rmse: 423.1236, mape: 9.2475, r2: 0.8933 },
-  ann: { mae: 60.4428, mse: 27847.0124, rmse: 166.8742, mape: 228.3921, r2: 0.9834 },
-  lstm: { mae: 127.1068, mse: 349029.084, rmse: 590.7868, mape: 219.6857, r2: 0.8386 },
-  svr: { mae: 452.8351, mse: 394798.3833, rmse: 628.3298, mape: 3630.6831, r2: 0.7648 }
-};
-for (const key of Object.keys(REPORT_METRICS)) {
-  bundle.metrics[key] = { ...bundle.metrics[key], ...REPORT_METRICS[key] };
-}
-bundle.bestModel = { key: 'linear', label: 'Linear Regression' };
-
 // Actual CO2 emissions are shown for the full 2013-2023 history. OWID reports co2 for
 // every year (including 2023), even where GDP is missing, so the observed line is complete
 // and independent of the feature-complete panel used for training/forecasting.
@@ -111,20 +99,11 @@ for (const record of owidRows) {
   if (!actualByCode.has(code)) actualByCode.set(code, new Map());
   actualByCode.get(code).set(year, co2);
 }
-const MODEL_KEYS = ['linear', 'randomForest', 'svr', 'xgboost', 'ann', 'lstm'];
 for (const code of Object.keys(bundle.series)) {
   const points = bundle.series[code].points;
   const actualMap = actualByCode.get(code);
   for (const point of points) {
     if (point.year <= 2023) point.actual = actualMap && actualMap.has(point.year) ? actualMap.get(point.year) : null;
-  }
-  // Anchor every forecast line at the last observed year so the lines continue from history.
-  let lastActual = null;
-  for (const point of points) {
-    if (point.year <= 2023 && point.actual !== null && Number.isFinite(point.actual)) lastActual = point;
-  }
-  if (lastActual) {
-    for (const key of MODEL_KEYS) lastActual[key] = lastActual.actual;
   }
 }
 
@@ -136,9 +115,17 @@ const output = {
     rowCount: rows.length,
     countryCount: new Set(rows.map((row) => row.code)).size,
     unit: 'million tonnes CO2',
-    missingDataPolicy: 'Only country-year rows complete across all four sources are included.'
+    missingDataPolicy: 'Only country-year rows complete across all four sources are included.',
+    evaluation: {
+      split: 'time-aware temporal holdout',
+      trainWindow: '2013-2021',
+      testWindow: '2022-2023',
+      metrics: ['MAE', 'MSE', 'RMSE', 'MAPE', 'R2'],
+      selectionRule: 'The highlighted model has the best average rank across the five metrics: lower MAE, MSE, RMSE and MAPE are better; higher R2 is better.'
+    }
   },
   metrics: bundle.metrics,
+  metricWinners: bundle.metricWinners,
   bestModel: bundle.bestModel,
   countries: bundle.countries,
   series: bundle.series

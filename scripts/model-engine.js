@@ -392,17 +392,26 @@ function buildSequences(rows, featureScaler, targetScaler, targetFilter) {
   return sequences;
 }
 
-function metrics(actual, predicted) {
-  const count = actual.length || 1;
+function metrics(observations) {
+  const count = observations.length;
+  if (!count) {
+    return { mae: null, mse: null, rmse: null, mape: null, r2: null, count: 0 };
+  }
+  const actual = observations.map((observation) => observation.actual);
+  const predicted = observations.map((observation) => observation.predicted);
   const errors = actual.map((value, index) => value - predicted[index]);
-  const mae = errors.reduce((sum, value) => sum + Math.abs(value), 0) / count;
-  const mse = errors.reduce((sum, value) => sum + value ** 2, 0) / count;
+  const squaredErrors = errors.map((value) => value ** 2);
+  const mae = mean(errors.map((value) => Math.abs(value)));
+  const mse = mean(squaredErrors);
   const rmse = Math.sqrt(mse);
   const average = mean(actual);
   const total = actual.reduce((sum, value) => sum + (value - average) ** 2, 0) || 1;
-  const r2 = 1 - errors.reduce((sum, value) => sum + value ** 2, 0) / total;
-  const mape = actual.reduce((sum, value, index) => sum + (Math.abs(value) > 1e-8 ? Math.abs(errors[index] / value) : 0), 0) / count * 100;
-  return { mae, mse, rmse, r2, mape, count: actual.length };
+  const r2 = 1 - squaredErrors.reduce((sum, value) => sum + value, 0) / total;
+  const nonZeroActual = actual
+    .map((value, index) => Math.abs(value) > 1e-8 ? Math.abs(errors[index] / value) : null)
+    .filter((value) => value !== null);
+  const mape = nonZeroActual.length ? mean(nonZeroActual) * 100 : null;
+  return { mae, mse, rmse, mape, r2, count };
 }
 
 function extrapolate(rows, field, year) {
@@ -451,6 +460,7 @@ function trainSuite(rows) {
   };
   const lstmTrainSequences = buildSequences(trainRows, featureScaler, targetScaler, (target) => target.year <= 2021);
   const lstm = fitLSTM(lstmTrainSequences, X[0].length, 10);
+  const holdoutPredictions = new Map();
 
   const predictModel = (name, row) => {
     const scaled = featureScaler.transform(featureVector(row));
@@ -464,8 +474,7 @@ function trainSuite(rows) {
 
   const modelMetrics = {};
   for (const name of MODEL_ORDER) {
-    const actual = [];
-    const predicted = [];
+    const observations = [];
     for (const row of testRows) {
       let prediction;
       if (name === 'lstm') {
@@ -476,15 +485,35 @@ function trainSuite(rows) {
         prediction = predictModel(name, row);
       }
       if (prediction !== null && Number.isFinite(prediction)) {
-        actual.push(row.co2);
-        predicted.push(prediction);
+        observations.push({ code: row.code, actual: row.co2, predicted: prediction });
+        if (!holdoutPredictions.has(row.code)) holdoutPredictions.set(row.code, new Map());
+        if (!holdoutPredictions.get(row.code).has(row.year)) holdoutPredictions.get(row.code).set(row.year, {});
+        holdoutPredictions.get(row.code).get(row.year)[name] = prediction;
       }
     }
-    modelMetrics[name] = metrics(actual, predicted);
+    modelMetrics[name] = metrics(observations);
   }
 
-  const score = (entry) => (entry.rmse / (mean(testRows.map((row) => row.co2)) || 1)) + Math.max(0, 1 - entry.r2) * 0.08;
-  const bestModel = MODEL_ORDER.slice().sort((a, b) => score(modelMetrics[a]) - score(modelMetrics[b]))[0];
+  const metricDefinitions = [
+    { key: 'mae', lowerBetter: true },
+    { key: 'mse', lowerBetter: true },
+    { key: 'rmse', lowerBetter: true },
+    { key: 'mape', lowerBetter: true },
+    { key: 'r2', lowerBetter: false }
+  ];
+  const metricWinners = {};
+  const rankTotals = Object.fromEntries(MODEL_ORDER.map((name) => [name, 0]));
+  for (const definition of metricDefinitions) {
+    const candidates = MODEL_ORDER.filter((name) => Number.isFinite(modelMetrics[name][definition.key]));
+    if (!candidates.length) continue;
+    const winner = candidates.sort((a, b) => {
+      const difference = modelMetrics[a][definition.key] - modelMetrics[b][definition.key];
+      return definition.lowerBetter ? difference : -difference;
+    })[0];
+    metricWinners[definition.key] = { key: winner, label: MODEL_LABELS[winner], value: modelMetrics[winner][definition.key] };
+    candidates.forEach((name, index) => { rankTotals[name] += index + 1; });
+  }
+  const bestModel = MODEL_ORDER.slice().sort((a, b) => rankTotals[a] - rankTotals[b])[0];
   const byCode = new Map();
   for (const row of rows) {
     if (!byCode.has(row.code)) byCode.set(row.code, []);
@@ -494,6 +523,7 @@ function trainSuite(rows) {
   const series = {};
   for (const country of countries) {
     const history = byCode.get(country.code).slice().sort((a, b) => a.year - b.year);
+    const featureThrough = history.length ? history[history.length - 1].year : null;
     const allRows = history.slice();
     const futureRows = [];
     for (let year = 2024; year <= 2035; year += 1) {
@@ -504,7 +534,8 @@ function trainSuite(rows) {
     const points = [];
     for (let year = 2013; year <= 2035; year += 1) {
       const row = allRows.find((candidate) => candidate.year === year);
-      const point = { year, actual: row && row.co2 !== null ? row.co2 : null };
+      const validation = holdoutPredictions.get(country.code)?.get(year) || null;
+      const point = { year, actual: row && row.co2 !== null ? row.co2 : null, validation };
       // Actual emissions are shown for history; model forecasts begin in 2024.
       if (row && year >= 2024) {
         for (const name of MODEL_ORDER) point[name] = name === 'lstm' ? null : predictModel(name, row);
@@ -521,9 +552,15 @@ function trainSuite(rows) {
       if (point && future.year >= 2024) point.lstm = prediction;
       rolling.push(future);
     }
-    series[country.code] = { country: country.country, code: country.code, points };
+    series[country.code] = { country: country.country, code: country.code, featureThrough, points };
   }
-  return { metrics: modelMetrics, bestModel: { key: bestModel, label: MODEL_LABELS[bestModel] }, countries, series };
+  return {
+    metrics: modelMetrics,
+    metricWinners,
+    bestModel: { key: bestModel, label: MODEL_LABELS[bestModel] },
+    countries,
+    series
+  };
 }
 
 module.exports = { MODEL_ORDER, MODEL_LABELS, trainSuite };

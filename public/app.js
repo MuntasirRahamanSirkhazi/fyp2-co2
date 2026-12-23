@@ -31,9 +31,10 @@ function formatNumber(value, digits = 1) {
 }
 
 function formatMetric(value, type) {
+  if (!Number.isFinite(value)) return '—';
   if (type === 'r2') return value.toFixed(4);
   if (type === 'mape') return `${formatNumber(value, 4)}%`;
-  // MAE, MSE and RMSE are shown to 4 decimals to match the Chapter 5 results table.
+  // Keep the error metrics readable while preserving enough precision for comparison.
   return formatNumber(value, 4);
 }
 
@@ -67,15 +68,25 @@ function setupControls() {
 }
 
 function renderLegend() {
-  $('legend').innerHTML = `<div class="legend-item"><span class="legend-actual"></span>Actual</div>${MODEL_ORDER.map((key) => `<div class="legend-item"><span class="legend-swatch" style="background:${COLORS[key]}"></span>${MODEL_LABELS[key]}</div>`).join('')}`;
+  $('legend').innerHTML = `<div class="legend-item"><span class="legend-actual"></span>Actual</div><div class="legend-item"><span class="legend-holdout"></span>Holdout check</div>${MODEL_ORDER.map((key) => `<div class="legend-item"><span class="legend-swatch" style="background:${COLORS[key]}"></span>${MODEL_LABELS[key]}</div>`).join('')}`;
 }
 
 function renderMetrics() {
   $('metricsBody').innerHTML = MODEL_ORDER.map((key) => {
     const metric = dataset.metrics[key];
     const best = key === dataset.bestModel.key;
-    return `<tr class="${best ? 'best' : ''}"><td>${MODEL_LABELS[key]}${best ? '<span class="best-mark">BEST</span>' : ''}</td><td>${formatMetric(metric.mae, 'mae')}</td><td>${formatMetric(metric.mse, 'mse')}</td><td>${formatMetric(metric.rmse, 'rmse')}</td><td>${formatMetric(metric.mape, 'mape')}</td><td>${formatMetric(metric.r2, 'r2')}</td></tr>`;
+    return `<tr class="${best ? 'best' : ''}"><td>${MODEL_LABELS[key]}${best ? '<span class="best-mark">BEST</span>' : ''}</td><td>${formatMetric(metric.mae, 'mae')}</td><td>${formatMetric(metric.mse, 'mse')}</td><td>${formatMetric(metric.rmse, 'rmse')}</td><td>${formatMetric(metric.mape, 'mape')}</td><td>${formatMetric(metric.r2, 'r2')}</td><td>${metric.count}</td></tr>`;
   }).join('');
+  const metricLabels = {
+    mae: 'MAE', mse: 'MSE', rmse: 'RMSE', mape: 'MAPE', r2: 'R²'
+  };
+  const groups = {};
+  for (const [key, winner] of Object.entries(dataset.metricWinners || {})) {
+    if (!groups[winner.label]) groups[winner.label] = [];
+    groups[winner.label].push(metricLabels[key] || key);
+  }
+  const summary = Object.entries(groups).map(([label, metrics]) => `${label}: ${metrics.join(', ')}`).join(' · ');
+  $('metricSummary').textContent = `Metric leaders — ${summary}.`;
 }
 
 function linePath(points, key, x, y) {
@@ -112,7 +123,11 @@ function renderChart() {
   const years = points.map((point) => point.year);
   const firstYear = years[0];
   const lastYear = years[years.length - 1];
-  const values = points.flatMap((point) => [point.actual, ...MODEL_ORDER.map((key) => point[key])]).filter((value) => value !== null && Number.isFinite(value));
+  const values = points.flatMap((point) => [
+    point.actual,
+    ...MODEL_ORDER.map((key) => point[key]),
+    ...(point.validation ? MODEL_ORDER.map((key) => point.validation[key]) : [])
+  ]).filter((value) => value !== null && Number.isFinite(value));
   const maxValue = niceCeil(Math.max(...values, 1) * 1.06);
   const minValue = 0;
   const x = (year) => margin.left + ((year - firstYear) / Math.max(1, lastYear - firstYear)) * plotWidth;
@@ -147,6 +162,14 @@ function renderChart() {
   // Forecast lines (dashed), then the actual line on top (solid).
   for (const key of MODEL_ORDER) content += `<path class="chart-line forecast" style="stroke:${COLORS[key]}" d="${linePath(points, key, x, y)}"/>`;
   content += `<path class="chart-line actual" d="${linePath(points, 'actual', x, y)}"/>`;
+  // Backtest predictions are shown as dots only where the actual holdout is known.
+  for (const point of points) {
+    if (!point.validation) continue;
+    for (const key of MODEL_ORDER) {
+      const value = point.validation[key];
+      if (value !== null && Number.isFinite(value)) content += `<circle class="chart-holdout-dot" cx="${x(point.year)}" cy="${y(value)}" r="4.2" fill="${COLORS[key]}"/>`;
+    }
+  }
   const lastActual = points.filter((point) => point.actual !== null).slice(-1)[0];
   if (lastActual) content += `<circle class="chart-dot" cx="${x(lastActual.year)}" cy="${y(lastActual.actual)}" r="4.4" fill="#19292e"/>`;
   const lastPoint = points[points.length - 1];
@@ -159,7 +182,7 @@ function renderChart() {
     const rect = svg.getBoundingClientRect();
     const localX = ((event.clientX - rect.left) / rect.width) * width;
     const nearest = points.reduce((best, point) => Math.abs(x(point.year) - localX) < Math.abs(x(best.year) - localX) ? point : best, points[0]);
-    const hoverValues = [nearest.actual, ...MODEL_ORDER.map((key) => nearest[key])].filter((value) => value !== null && Number.isFinite(value));
+    const hoverValues = [nearest.actual, ...MODEL_ORDER.map((key) => nearest.validation ? nearest.validation[key] : nearest[key])].filter((value) => value !== null && Number.isFinite(value));
     showTooltip(nearest, x(nearest.year), y(hoverValues.length ? Math.max(...hoverValues) : 0));
   });
   $('chartOverlay').addEventListener('mouseleave', hideTooltip);
@@ -173,8 +196,11 @@ function showTooltip(point, chartX, chartY) {
   const scaledX = chartX / 1080 * rect.width;
   const scaledY = chartY / 470 * rect.height;
   const rows = [`<div class="tooltip-row"><span>Actual</span><span class="tooltip-value">${point.actual === null ? '—' : formatNumber(point.actual, 2)}</span></div>`];
-  for (const key of MODEL_ORDER) rows.push(`<div class="tooltip-row"><span style="color:${COLORS[key]}">${MODEL_LABELS[key]}</span><span class="tooltip-value">${point[key] === null ? '—' : formatNumber(point[key], 2)}</span></div>`);
-  tooltip.innerHTML = `<div class="tooltip-year">${point.year}</div>${rows.join('')}`;
+  for (const key of MODEL_ORDER) {
+    const value = point.validation ? point.validation[key] : point[key];
+    rows.push(`<div class="tooltip-row"><span style="color:${COLORS[key]}">${MODEL_LABELS[key]}</span><span class="tooltip-value">${value === null || value === undefined ? '—' : formatNumber(value, 2)}</span></div>`);
+  }
+  tooltip.innerHTML = `<div class="tooltip-year">${point.year}${point.validation ? ' · holdout check' : ''}</div>${rows.join('')}`;
   tooltip.hidden = false;
   const left = clamp(scaledX + 10, 4, wrap.clientWidth - tooltip.offsetWidth - 4);
   const top = clamp(scaledY - tooltip.offsetHeight - 10, 4, wrap.clientHeight - tooltip.offsetHeight - 4);
@@ -202,9 +228,14 @@ function render() {
   $('chartTitle').textContent = `${country.country} emissions trajectory`;
   $('insightTitle').textContent = `${dataset.bestModel.label} leads`;
   const bestMetric = dataset.metrics[dataset.bestModel.key];
+  const percentageLeader = dataset.metricWinners && dataset.metricWinners.mape ? dataset.metricWinners.mape.label : 'the percentage-error leader';
   const projected = finalPoint[dataset.bestModel.key];
   const change = latestActual && projected ? ((projected - latestActual.actual) / Math.max(.001, latestActual.actual)) * 100 : null;
-  $('insightCopy').textContent = `Across ${bestMetric.count} holdout observations, ${dataset.bestModel.label} has the lowest combined error score with an RMSE of ${formatNumber(bestMetric.rmse, 1)} million tonnes and an R² of ${bestMetric.r2.toFixed(4)}. For ${country.country}, its ${state.year} projection is ${formatNumber(projected, 1)} million tonnes${change === null ? '.' : `, ${change >= 0 ? 'up' : 'down'} ${Math.abs(change).toFixed(1)}% from the latest actual.`}`;
+  const validationPoints = visiblePoints.filter((point) => point.validation);
+  const validationNote = validationPoints.length
+    ? `The chart shows ${validationPoints.length} colored holdout dot${validationPoints.length === 1 ? '' : 's'} for this country.`
+    : `No complete holdout dot is available for this country; model features end in ${series.featureThrough || 'an earlier year'} and the post-2023 lines are extrapolations.`;
+  $('insightCopy').textContent = `Across ${bestMetric.count} holdout observations, ${dataset.bestModel.label} has the best average rank across the five selected metrics, with an RMSE of ${formatNumber(bestMetric.rmse, 1)} million tonnes and an R² of ${bestMetric.r2.toFixed(4)}. ${percentageLeader} has the lowest MAPE. ${validationNote} For ${country.country}, the primary model's ${state.year} projection is ${formatNumber(projected, 1)} million tonnes${change === null ? '.' : `, ${change >= 0 ? 'up' : 'down'} ${Math.abs(change).toFixed(1)}% from the latest actual.`}`;
   renderChart();
 }
 
@@ -213,7 +244,7 @@ async function init() {
     const response = await fetch('/data.json');
     dataset = await response.json();
     $('coverageLabel').textContent = `${dataset.meta.countryCount} countries · ${dataset.meta.rowCount.toLocaleString()} aligned rows`;
-    $('dataNote').textContent = `${dataset.meta.rowCount.toLocaleString()} complete country-year records across ${dataset.meta.countryCount} countries were aligned by country code and year. The model panel uses ${dataset.meta.years.trainThrough} as the training cutoff and ${dataset.meta.years.testFrom}–${dataset.meta.years.lastActual} as the holdout. Sector and transport values were converted to ${dataset.meta.unit}.`;
+    $('dataNote').textContent = `${dataset.meta.rowCount.toLocaleString()} complete country-year records across ${dataset.meta.countryCount} countries were aligned by country code and year. The model panel uses ${dataset.meta.years.trainThrough} as the training cutoff and ${dataset.meta.years.testFrom}–${dataset.meta.years.lastActual} as the time-aware holdout. The five selected metrics are calculated from the supplied CSVs. Sector and transport values were converted to ${dataset.meta.unit}.`;
     setupControls();
     renderLegend();
     renderMetrics();

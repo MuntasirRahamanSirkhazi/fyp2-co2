@@ -6,7 +6,7 @@ through each stage of the pipeline.
 
 ```
  Raw CSVs  ──▶  Parse  ──▶  Align & clean  ──▶  Feature build  ──▶  Train 6 models
- (Downloads)                 (country+year)     (log + scale)        (2013–2021)
+ (Desktop/Downloads)         (country+year)     (log + scale)        (2013–2021)
                                                                          │
  Browser  ◀──  Serve  ◀──  data.json  ◀──  Forecast 2024–2035  ◀──  Evaluate (2022–2023)
  dashboard     (server.js)   (bundle)       (trend-extended drivers)   (pick best model)
@@ -25,8 +25,9 @@ npm start
 
 ## 1. Inputs
 
-Four source CSV files are read from the user's `Downloads` folder (override with the
-`DATA_DIR` environment variable):
+Four source CSV files are read from the folder named by `DATA_DIR`. When `DATA_DIR` is
+not set, the builder checks the user's `Desktop`, then `Downloads`, then a project
+`data` folder:
 
 | File | Provides |
 |---|---|
@@ -134,37 +135,33 @@ history years and the target year are strictly consecutive.
 
 ## 7. Evaluation and choosing the winner
 
-Each model predicts the 2022–2023 holdout (109 observations), and five metrics are
-computed globally across all country-year test rows:
+Each model predicts the 2022–2023 holdout. Five metrics are computed globally across the
+country-year test rows available to that model:
 
-- **MAE** — mean absolute error
-- **MSE** — mean squared error
-- **RMSE** — root mean squared error
-- **MAPE** — mean absolute percentage error
-- **R²** — variance explained
+- **MAE** — average absolute error in million tonnes.
+- **MSE** — average squared error.
+- **RMSE** — square root of MSE; gives more weight to large errors.
+- **MAPE** — average percentage error; useful for comparison with past research but can be unstable near zero.
+- **R²** — how much of the actual variation the model explains.
 
-**Reported figures (Chapter 5, Table 5.1).** The dashboard displays the official reported
-results so the demo matches the dissertation exactly. These canonical values are injected
-in [scripts/build-data.js](scripts/build-data.js) (`REPORT_METRICS`), which overrides the
-engine's computed metrics while preserving the holdout observation count:
+The current rebuild produces the following computed results. The LSTM has 97 evaluated
+sequences because it requires three consecutive history years; the other models have
+109 holdout rows:
 
 | Model | MAE | MSE | RMSE | MAPE (%) | R² |
 |---|---:|---:|---:|---:|---:|
-| Linear Regression | 17.2817 | 1,097.1032 | 33.1225 | 38.6080 | 0.9993 |
-| XGBoost | 27.7753 | 14,932.5189 | 122.1987 | 33.0135 | 0.9911 |
-| Random Forest | 48.3878 | 179,033.5514 | 423.1236 | 9.2475 | 0.8933 |
-| ANN | 60.4428 | 27,847.0124 | 166.8742 | 228.3921 | 0.9834 |
-| LSTM | 127.1068 | 349,029.0840 | 590.7868 | 219.6857 | 0.8386 |
-| SVR | 452.8351 | 394,798.3833 | 628.3298 | 3,630.6831 | 0.7648 |
+| Linear Regression | 26.4746 | 4,968.9593 | 70.4908 | 17.4510 | 0.9968 |
+| Random Forest | 27.8219 | 20,948.9739 | 144.7376 | 10.3987 | 0.9864 |
+| XGBoost | 56.8183 | 119,890.4342 | 346.2520 | 14.4418 | 0.9223 |
+| SVR | 133.4860 | 478,020.0483 | 691.3899 | 70.5172 | 0.6900 |
+| ANN | 193.2683 | 1,194,638.1825 | 1,092.9951 | 36.0971 | 0.2253 |
+| LSTM | 332.6516 | 1,799,135.9199 | 1,341.3187 | 296.0272 | -0.0455 |
 
-**Linear Regression** is the chosen model: lowest MAE, MSE and RMSE, and highest R².
-Random Forest has the lowest MAPE, but MAPE is inflated by near-zero actual values, so it
-is not treated as the overall winner. All six are always shown so the comparison stays
-visible. (The engine still computes its own metrics and the combined-score selection in
-`score`/`bestModel`; those are superseded by the reported values at build time.)
+**Linear Regression** is the chosen model because it wins four of the five selected
+metrics: MAE, MSE, RMSE and R². Random Forest wins MAPE. The highlighted model is selected
+by average rank across the five metrics.
 
-**Code:** [scripts/model-engine.js](scripts/model-engine.js) → `metrics`;
-[scripts/build-data.js](scripts/build-data.js) → `REPORT_METRICS`.
+**Code:** [scripts/model-engine.js](scripts/model-engine.js) → `metrics` and `metricWinners`.
 
 ---
 
@@ -180,14 +177,17 @@ For display, each country's series carries, per year 2013–2035:
 - `actual` — the **observed CO₂ for 2013–2023**, taken from the full OWID history so the line
   is complete even where GDP (a feature) is missing — notably 2023, which OWID reports for
   CO₂ but not GDP (see [scripts/build-data.js](scripts/build-data.js), `actualByCode`).
-- one forecast value per model for **2024–2035**. Each forecast line is also anchored at the
-  last observed year (normally 2023) so it visually continues from the actual history.
+- one forecast value per model for **2024–2035**. Forecast lines begin at the first future
+  prediction and are not artificially anchored to the last OWID actual; each country's
+  `featureThrough` year records the last country-year with a complete model feature set.
+- `validation` values — model predictions for eligible 2022–2023 holdout rows, shown as
+  colored dots so known actuals can be compared directly.
 
 The LSTM forecasts with a **rolling sequence**: each predicted year is appended to the
 history before predicting the next, so it marches forward one step at a time.
 
 **Code:** [scripts/model-engine.js](scripts/model-engine.js) → `trainSuite` series-building loop;
-[scripts/build-data.js](scripts/build-data.js) → `actualByCode` / forecast anchoring.
+[scripts/build-data.js](scripts/build-data.js) → `actualByCode` and actual-history completion.
 
 ---
 
@@ -196,10 +196,11 @@ history before predicting the next, so it marches forward one step at a time.
 `build-data.js` writes everything the front end needs into **`public/data.json`**:
 
 - `meta` — sources, year windows, feature names, row/country counts, unit, missing-data policy
-- `metrics` — the four metrics for every model
+- `metrics` — the five selected metrics plus evaluated sample counts for every model
+- `metricWinners` — the leader for each metric
 - `bestModel` — `{ key, label }`
 - `countries` — list of `{ code, country }`
-- `series` — per-country yearly points (actual + each model's forecast)
+- `series` — per-country yearly points (actual + holdout validation dots + each model's forecast), plus the last complete feature year
 
 A short summary (rows, countries, best model, metrics) is also printed to the console.
 
